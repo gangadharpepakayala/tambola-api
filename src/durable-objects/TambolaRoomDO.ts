@@ -148,7 +148,7 @@ export class TambolaRoomDO extends DurableObject<Env> {
           const exists = state.players.some((p) => p.id === body.player.id);
           if (!exists) {
             state.players.push(body.player);
-            state.room.playerCount = state.players.filter((p) => p.role === "player").length;
+            state.room.playerCount = state.players.length;
           }
           this.broadcast({
             type: "PLAYER_JOINED",
@@ -442,10 +442,7 @@ export class TambolaRoomDO extends DurableObject<Env> {
     playerId: string,
     role: PlayerRole
   ): Promise<GameStateSnapshot> {
-    const tickets =
-      role === "admin"
-        ? await getPlayerTickets(this.env.DB, state.room.id)
-        : await getPlayerTickets(this.env.DB, state.room.id, playerId);
+    const tickets = await getPlayerTickets(this.env.DB, state.room.id, playerId);
 
     return {
       ...state,

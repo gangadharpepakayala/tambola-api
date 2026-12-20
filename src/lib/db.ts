@@ -27,7 +27,7 @@ export async function getRoomSummaryByCode(
       `SELECT r.id, r.room_code, r.room_name, r.status, r.max_players, r.tickets_per_player,
               r.settings_json, r.created_at, r.started_at, r.ended_at,
               u.display_name AS host_name,
-              (SELECT COUNT(*) FROM game_players gp WHERE gp.room_id = r.id AND gp.role = 'player') AS player_count
+              (SELECT COUNT(*) FROM game_players gp WHERE gp.room_id = r.id) AS player_count
        FROM game_rooms r
        JOIN users u ON u.id = r.host_user_id
        WHERE r.room_code = ?`
@@ -433,10 +433,8 @@ export async function getFullGameState(
   ]);
 
   let myTickets: TambolaTicketDTO[] | undefined;
-  if (requesterPlayerId && requesterRole === "player") {
+  if (requesterPlayerId) {
     myTickets = await getPlayerTickets(db, room.id, requesterPlayerId);
-  } else if (requesterRole === "admin") {
-    myTickets = await getPlayerTickets(db, room.id);
   }
 
   return {

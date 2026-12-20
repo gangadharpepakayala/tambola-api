@@ -142,6 +142,12 @@ rooms.post("/", async (c) => {
   }
 
   await c.env.DB.batch(statements);
+  const tickets = await createTicketsForPlayer(
+    c.env.DB,
+    roomId,
+    adminPlayerId,
+    ticketsPerPlayer
+  );
   await logGameEvent(c.env.DB, roomId, "ROOM_CREATED", { roomCode, hostName });
 
   const room = await getRoomSummaryByCode(c.env.DB, roomCode);
@@ -159,7 +165,7 @@ rooms.post("/", async (c) => {
     getSessionSecret(c.env.SESSION_SECRET)
   );
 
-  return c.json({ room, prizes, token, playerId: adminPlayerId, role: "admin" }, 201);
+  return c.json({ room, prizes, tickets, token, playerId: adminPlayerId, role: "admin" }, 201);
 });
 
 rooms.get("/:roomCode", async (c) => {
@@ -206,9 +212,8 @@ rooms.post("/:roomCode/join", async (c) => {
   }
 
   const existingPlayers = await getRoomPlayers(c.env.DB, room.id);
-  const nonAdminPlayers = existingPlayers.filter((p) => p.role === "player");
 
-  if (nonAdminPlayers.length >= room.maxPlayers) {
+  if (existingPlayers.length >= room.maxPlayers) {
     return c.json({ error: "Room is full. Maximum player limit reached." }, 400);
   }
 

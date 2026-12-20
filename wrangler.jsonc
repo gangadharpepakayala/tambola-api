@@ -28,12 +28,11 @@
     {
       "binding": "DB",
       "database_name": "tambola-db",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "a4cfee18-73ea-4756-9dbe-e0b76be1a2de",
       "migrations_dir": "migrations"
     }
   ],
   "vars": {
-    "ENVIRONMENT": "development",
-    "SESSION_SECRET": "dev-local-tambola-session-secret-change-in-production"
+    "ENVIRONMENT": "production"
   }
 }
