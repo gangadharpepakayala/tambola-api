@@ -62,4 +62,11 @@ game.post("/:roomCode/end", requireAdmin, async (c) => {
   return c.json(data, res.status as 200);
 });
 
+game.post("/:roomCode/new-game", requireAdmin, async (c) => {
+  const session = c.get("session");
+  const res = await forwardToRoomDO(c.env, session.roomCode, "/internal/new-game");
+  const data = await res.json();
+  return c.json(data, res.status as 200);
+});
+
 export default game;

@@ -193,6 +193,11 @@ export class TambolaRoomDO extends DurableObject<Env> {
         return Response.json(result.body, { status: result.status });
       }
 
+      if (request.method === "POST" && url.pathname === "/internal/new-game") {
+        const result = await this.handleNewGame(state!);
+        return Response.json(result.body, { status: result.status });
+      }
+
       if (request.method === "POST" && url.pathname === "/internal/claim") {
         const body = (await request.json()) as {
           playerId: string;
@@ -532,6 +537,79 @@ export class TambolaRoomDO extends DurableObject<Env> {
     return { status: 200, body: { status: "ended", endedAt: now, reason } };
   }
 
+  private async handleNewGame(
+    state: GameStateSnapshot
+  ): Promise<{ status: number; body: unknown }> {
+    if (state.room.status === "ended") {
+      return { status: 400, body: { error: "Cannot start a new game in an ended room" } };
+    }
+
+    state.room.status = "waiting";
+    state.room.startedAt = null;
+    state.room.endedAt = null;
+    state.calledNumbers = [];
+    state.latestNumber = null;
+    state.remainingCount = 90;
+    state.claims = [];
+    state.winners = [];
+    state.prizes.forEach((p) => {
+      p.winnersCount = 0;
+    });
+
+    await this.env.DB.batch([
+      this.env.DB.prepare(`DELETE FROM called_numbers WHERE room_id = ?`).bind(state.room.id),
+      this.env.DB.prepare(`DELETE FROM prize_claims WHERE room_id = ?`).bind(state.room.id),
+      this.env.DB.prepare(`DELETE FROM game_winners WHERE room_id = ?`).bind(state.room.id),
+      this.env.DB.prepare(`UPDATE tambola_tickets SET marked_numbers_json = '[]' WHERE room_id = ?`).bind(
+        state.room.id
+      ),
+      this.env.DB.prepare(
+        `UPDATE game_rooms SET status = 'waiting', started_at = NULL, ended_at = NULL WHERE id = ?`
+      ).bind(state.room.id),
+    ]);
+
+    await this.ctx.storage.deleteAlarm();
+    await logGameEvent(this.env.DB, state.room.id, "GAME_RESET", {});
+
+    for (const ws of this.ctx.getWebSockets()) {
+      try {
+        const att = ws.deserializeAttachment() as SocketAttachment | null;
+        if (!att) continue;
+        const snapshot = await this.buildPersonalizedState(state, att.playerId, att.role);
+        this.sendToSocket(ws, { type: "GAME_STATE", state: snapshot });
+      } catch {
+        // Ignore dead sockets
+      }
+    }
+
+    return { status: 200, body: { status: "waiting" } };
+  }
+
+  private async pauseIfFinalFullHouseClaimed(state: GameStateSnapshot): Promise<void> {
+    const fullHousePrizes = state.prizes.filter(
+      (p) =>
+        p.isEnabled &&
+        (p.prizeCode === "FULL_HOUSE" ||
+          p.prizeCode === "SECOND_FULL_HOUSE" ||
+          p.prizeCode === "THIRD_FULL_HOUSE")
+    );
+    if (
+      fullHousePrizes.length > 0 &&
+      fullHousePrizes.every((p) => p.winnersCount >= p.maxWinners) &&
+      state.room.status === "active"
+    ) {
+      state.room.status = "paused";
+      await this.env.DB.prepare(`UPDATE game_rooms SET status = 'paused' WHERE id = ?`)
+        .bind(state.room.id)
+        .run();
+      await this.ctx.storage.deleteAlarm();
+      await logGameEvent(this.env.DB, state.room.id, "GAME_PAUSED", {
+        reason: "Final Full House claimed",
+      });
+      this.broadcast({ type: "GAME_PAUSED", status: "paused" });
+    }
+  }
+
   private async handleCallNextNumber(
     state: GameStateSnapshot
   ): Promise<{ status: number; body: unknown }> {
@@ -822,6 +900,7 @@ export class TambolaRoomDO extends DurableObject<Env> {
 
     this.broadcast({ type: "CLAIM_APPROVED", claim: approvedClaim });
     this.broadcast({ type: "WINNER_DECLARED", winner });
+    await this.pauseIfFinalFullHouseClaimed(state);
 
     return { status: 201, body: { claim: approvedClaim, winner } };
   }
@@ -887,6 +966,7 @@ export class TambolaRoomDO extends DurableObject<Env> {
     await logGameEvent(this.env.DB, state.room.id, "WINNER_DECLARED", winner);
     this.broadcast({ type: "CLAIM_APPROVED", claim });
     this.broadcast({ type: "WINNER_DECLARED", winner });
+    await this.pauseIfFinalFullHouseClaimed(state);
 
     return { status: 200, body: { claim, winner } };
   }
