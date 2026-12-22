@@ -557,7 +557,7 @@ export class TambolaRoomDO extends DurableObject<Env> {
     });
 
     await this.env.DB.batch([
-      this.env.DB.prepare(`DELETE FROM called_numbers WHERE room_id = ?`).bind(state.room.id),
+      this.env.DB.prepare(`DELETE FROM game_numbers WHERE room_id = ?`).bind(state.room.id),
       this.env.DB.prepare(`DELETE FROM prize_claims WHERE room_id = ?`).bind(state.room.id),
       this.env.DB.prepare(`DELETE FROM game_winners WHERE room_id = ?`).bind(state.room.id),
       this.env.DB.prepare(`UPDATE tambola_tickets SET marked_numbers_json = '[]' WHERE room_id = ?`).bind(
