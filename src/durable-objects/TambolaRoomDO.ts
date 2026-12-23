@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { generateId, secureRandomInt } from "../lib/auth";
 import {
+  createTicketsForPlayer,
   getFullGameState,
   getPlayerTickets,
   getTicketById,
@@ -560,13 +561,20 @@ export class TambolaRoomDO extends DurableObject<Env> {
       this.env.DB.prepare(`DELETE FROM game_numbers WHERE room_id = ?`).bind(state.room.id),
       this.env.DB.prepare(`DELETE FROM prize_claims WHERE room_id = ?`).bind(state.room.id),
       this.env.DB.prepare(`DELETE FROM game_winners WHERE room_id = ?`).bind(state.room.id),
-      this.env.DB.prepare(`UPDATE tambola_tickets SET marked_numbers_json = '[]' WHERE room_id = ?`).bind(
-        state.room.id
-      ),
+      this.env.DB.prepare(`DELETE FROM tambola_tickets WHERE room_id = ?`).bind(state.room.id),
       this.env.DB.prepare(
         `UPDATE game_rooms SET status = 'waiting', started_at = NULL, ended_at = NULL WHERE id = ?`
       ).bind(state.room.id),
     ]);
+
+    for (const player of state.players) {
+      await createTicketsForPlayer(
+        this.env.DB,
+        state.room.id,
+        player.id,
+        state.room.ticketsPerPlayer
+      );
+    }
 
     await this.ctx.storage.deleteAlarm();
     await logGameEvent(this.env.DB, state.room.id, "GAME_RESET", {});
@@ -690,17 +698,17 @@ export class TambolaRoomDO extends DurableObject<Env> {
       return { status: 400, body: { error: "Number is not on this ticket" } };
     }
 
+    if (!marked) {
+      return { status: 400, body: { error: "Marked numbers cannot be unmarked" } };
+    }
+
     const calledSet = new Set(state.calledNumbers.map((c) => c.number));
-    if (marked && !calledSet.has(num)) {
+    if (!calledSet.has(num)) {
       return { status: 400, body: { error: "Cannot mark a number that has not been called yet" } };
     }
 
     const markedSet = new Set(ticket.markedNumbers);
-    if (marked) {
-      markedSet.add(num);
-    } else {
-      markedSet.delete(num);
-    }
+    markedSet.add(num);
     const updated = Array.from(markedSet).sort((a, b) => a - b);
 
     await this.env.DB.prepare(
